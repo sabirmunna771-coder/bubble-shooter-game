@@ -101,7 +101,7 @@ export function showInterstitialAd(onClosed?: () => void, adContext?: string): b
   const gma = getGoogleMobileAds();
   if (!gma || !interstitialInstance || !isInterstitialLoaded) {
     if (!gma && simulatedAdListener) {
-      simulatedAdListener('interstitial', onClosed || (() => {}), adContext);
+      simulatedAdListener('interstitial', onClosed || (() => { }), adContext);
       return true;
     }
     preloadInterstitial();

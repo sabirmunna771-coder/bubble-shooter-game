@@ -6,10 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "backgroundColor": "#0F0C20",
-      "resizeMode": "contain"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.gravite.bubbleshooter",
@@ -32,11 +28,7 @@
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.VIBRATE",
-        "com.google.android.gms.permission.AD_ID",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
-        "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "com.google.android.gms.permission.AD_ID"
       ]
     },
     "web": {
@@ -59,5 +51,9 @@
       }
     },
     "owner": "sabirmunna771s-team"
+  },
+  "react-native-google-mobile-ads": {
+    "android_app_id": "ca-app-pub-8090216489030865~1677851583",
+    "ios_app_id": "ca-app-pub-8090216489030865~1677851583"
   }
 }
