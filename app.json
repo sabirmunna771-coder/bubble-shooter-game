@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "Bubble Shooter: Pop Journey",
+    "slug": "bubble-shooter",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "backgroundColor": "#0F0C20",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.gravite.bubbleshooter",
+      "infoPlist": {
+        "GADApplicationIdentifier": "ca-app-pub-8090216489030865~1677851583"
+      }
+    },
+    "android": {
+      "package": "com.gravite.bubbleshooter",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0F0C20"
+      },
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ],
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.VIBRATE",
+        "com.google.android.gms.permission.AD_ID",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-audio",
+      "expo-asset",
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-8090216489030865~1677851583",
+          "iosAppId": "ca-app-pub-8090216489030865~1677851583"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "0a907e1d-5bea-4fab-8772-c4788185dcba"
+      }
+    },
+    "owner": "sabirmunna771"
+  }
+}
