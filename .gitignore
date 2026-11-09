@@ -14,3 +14,4 @@ web-build/
 *.der
 *.aab
 keystore-details.txt
+gravite-keystore-details.txt
