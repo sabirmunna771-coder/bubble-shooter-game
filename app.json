@@ -29,7 +29,11 @@
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.VIBRATE",
-        "com.google.android.gms.permission.AD_ID"
+        "com.google.android.gms.permission.AD_ID",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
     "web": {
@@ -47,12 +51,12 @@
         }
       ]
     ],
+    "owner": "graviteminigame",
     "extra": {
       "eas": {
-        "projectId": "ac5b3600-6ff5-4e17-a81f-ea1261b2e2e3"
+        "projectId": "7a0fc54f-8d0d-4680-b42f-c5a94aaa1233"
       }
-    },
-    "owner": "sabirmunna_771"
+    }
   },
   "react-native-google-mobile-ads": {
     "android_app_id": "ca-app-pub-8090216489030865~1677851583",

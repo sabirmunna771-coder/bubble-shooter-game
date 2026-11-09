@@ -11,5 +11,6 @@ npm-debug.*
 web-build/
 .env*
 *.pem
+*.der
 *.aab
 keystore-details.txt
