@@ -42,7 +42,8 @@
         "react-native-google-mobile-ads",
         {
           "androidAppId": "ca-app-pub-8090216489030865~1677851583",
-          "iosAppId": "ca-app-pub-8090216489030865~1677851583"
+          "iosAppId": "ca-app-pub-8090216489030865~1677851583",
+          "androidSdk": "classic"
         }
       ]
     ],
@@ -52,5 +53,9 @@
       }
     },
     "owner": "sabirmunna_771"
+  },
+  "react-native-google-mobile-ads": {
+    "android_app_id": "ca-app-pub-8090216489030865~1677851583",
+    "ios_app_id": "ca-app-pub-8090216489030865~1677851583"
   }
 }
