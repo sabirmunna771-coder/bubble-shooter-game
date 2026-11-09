@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Platform, View, Text, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { Platform, View, StyleSheet } from 'react-native';
 
 export const ADMOB_CONFIG = {
   appId: 'ca-app-pub-8090216489030865~1677851583',
@@ -8,60 +8,66 @@ export const ADMOB_CONFIG = {
   rewardedId: 'ca-app-pub-8090216489030865/5061639387',
 };
 
-// Safe native module detector that never crashes Expo Go or Web
-export const isAdMobNativeAvailable = (): boolean => {
-  if (Platform.OS === 'web') return false;
-  try {
-    const { NativeModules, TurboModuleRegistry } = require('react-native');
-    const hasModule = Boolean(
-      TurboModuleRegistry?.get?.('RNGoogleMobileAdsModule') ||
-      NativeModules?.RNGoogleMobileAdsModule ||
-      (globalThis as any)?.__turboModuleProxy?.('RNGoogleMobileAdsModule')
-    );
-    return hasModule;
-  } catch {
-    return false;
-  }
-};
-
+// Safe native module loader that works seamlessly in native builds (APK/AAB)
+// and gracefully handles missing native binary in Web or standard Expo Go
 let googleMobileAds: any = null;
 export const getGoogleMobileAds = (): any => {
   if (googleMobileAds) return googleMobileAds;
-  if (!isAdMobNativeAvailable()) return null;
+  if (Platform.OS === 'web') return null;
   try {
     googleMobileAds = require('react-native-google-mobile-ads');
     return googleMobileAds;
-  } catch {
+  } catch (error) {
     return null;
   }
 };
 
+export const isAdMobNativeAvailable = (): boolean => {
+  return Boolean(getGoogleMobileAds());
+};
+
+// Helper to determine active Ad Unit ID (Test ID in DEV, Real ID in Production/Release)
+export const getAdUnitId = (type: 'banner' | 'interstitial' | 'rewarded'): string => {
+  const gma = getGoogleMobileAds();
+  if (__DEV__ && gma?.TestIds) {
+    if (type === 'banner') return gma.TestIds.BANNER;
+    if (type === 'interstitial') return gma.TestIds.INTERSTITIAL;
+    if (type === 'rewarded') return gma.TestIds.REWARDED;
+  }
+  if (type === 'banner') return ADMOB_CONFIG.bannerId;
+  if (type === 'interstitial') return ADMOB_CONFIG.interstitialId;
+  return ADMOB_CONFIG.rewardedId;
+};
+
 // Global initialization
 let isInitialized = false;
-export async function initializeAdMob(): Promise<void> {
-  const gma = getGoogleMobileAds();
-  if (!gma || isInitialized) return;
-  try {
-    const mobileAds = gma.default || gma;
-    await mobileAds().initialize();
-    isInitialized = true;
-    preloadInterstitial();
-    preloadRewarded();
-  } catch (error) {
-    console.warn('AdMob initialization notice:', error);
-  }
-}
+let initPromise: Promise<boolean> | null = null;
 
-export type AdSimulatorCallback = (
-  type: 'interstitial' | 'rewarded',
-  onFinish: () => void,
-  adContext?: string
-) => void;
+export async function initializeAdMob(): Promise<boolean> {
+  if (isInitialized) return true;
+  if (initPromise) return initPromise;
 
-let simulatedAdListener: AdSimulatorCallback | null = null;
+  initPromise = (async () => {
+    const gma = getGoogleMobileAds();
+    if (!gma) {
+      console.log('[AdMob] Native module not present (running in Expo Go or Web)');
+      return false;
+    }
+    try {
+      const mobileAds = gma.default || gma;
+      await mobileAds().initialize();
+      isInitialized = true;
+      console.log('[AdMob] Native Google Mobile Ads SDK initialized successfully');
+      preloadInterstitial();
+      preloadRewarded();
+      return true;
+    } catch (error) {
+      console.warn('[AdMob] Initialization warning:', error);
+      return false;
+    }
+  })();
 
-export function registerSimulatedAdListener(listener: AdSimulatorCallback | null) {
-  simulatedAdListener = listener;
+  return initPromise;
 }
 
 // --- Interstitial Ad Manager ---
@@ -69,12 +75,12 @@ let interstitialInstance: any = null;
 let isInterstitialLoaded = false;
 let isInterstitialLoading = false;
 
-function preloadInterstitial() {
+export function preloadInterstitial(): void {
   const gma = getGoogleMobileAds();
   if (!gma || isInterstitialLoading || isInterstitialLoaded) return;
   try {
-    const { InterstitialAd, AdEventType, TestIds } = gma;
-    const adUnitId = __DEV__ ? TestIds.INTERSTITIAL : ADMOB_CONFIG.interstitialId;
+    const { InterstitialAd, AdEventType } = gma;
+    const adUnitId = getAdUnitId('interstitial');
 
     isInterstitialLoading = true;
     interstitialInstance = InterstitialAd.createForAdRequest(adUnitId, {
@@ -82,28 +88,35 @@ function preloadInterstitial() {
     });
 
     interstitialInstance.addAdEventListener(AdEventType.LOADED, () => {
+      console.log('[AdMob] Interstitial ad loaded');
       isInterstitialLoaded = true;
       isInterstitialLoading = false;
     });
 
-    interstitialInstance.addAdEventListener(AdEventType.ERROR, () => {
+    interstitialInstance.addAdEventListener(AdEventType.ERROR, (error: any) => {
+      console.warn('[AdMob] Interstitial ad failed to load:', error);
       isInterstitialLoaded = false;
       isInterstitialLoading = false;
+      // Retry preload after 15s delay
+      setTimeout(() => {
+        if (!isInterstitialLoaded && !isInterstitialLoading) {
+          preloadInterstitial();
+        }
+      }, 15000);
     });
 
     interstitialInstance.load();
-  } catch {
+  } catch (error) {
+    console.warn('[AdMob] Error requesting interstitial:', error);
     isInterstitialLoading = false;
   }
 }
 
 export function showInterstitialAd(onClosed?: () => void, adContext?: string): boolean {
   const gma = getGoogleMobileAds();
+
+  // If native SDK is missing or ad not ready yet, trigger preload and continue game flow
   if (!gma || !interstitialInstance || !isInterstitialLoaded) {
-    if (!gma && simulatedAdListener) {
-      simulatedAdListener('interstitial', onClosed || (() => { }), adContext);
-      return true;
-    }
     preloadInterstitial();
     onClosed?.();
     return false;
@@ -121,6 +134,7 @@ export function showInterstitialAd(onClosed?: () => void, adContext?: string): b
         unsubClosed?.();
         unsubError?.();
         isInterstitialLoaded = false;
+        interstitialInstance = null;
         preloadInterstitial();
         onClosed?.();
       }
@@ -129,12 +143,18 @@ export function showInterstitialAd(onClosed?: () => void, adContext?: string): b
     unsubClosed = interstitialInstance.addAdEventListener(AdEventType.CLOSED, cleanup);
     unsubError = interstitialInstance.addAdEventListener(AdEventType.ERROR, cleanup);
 
-    interstitialInstance.show().catch(() => {
+    interstitialInstance.show().catch((error: any) => {
+      console.warn('[AdMob] Failed to show interstitial:', error);
       cleanup();
     });
 
     return true;
-  } catch {
+  } catch (error) {
+    console.warn('[AdMob] Interstitial show exception:', error);
+    isInterstitialLoaded = false;
+    interstitialInstance = null;
+    preloadInterstitial();
+    onClosed?.();
     return false;
   }
 }
@@ -144,12 +164,12 @@ let rewardedInstance: any = null;
 let isRewardedLoaded = false;
 let isRewardedLoading = false;
 
-function preloadRewarded() {
+export function preloadRewarded(): void {
   const gma = getGoogleMobileAds();
   if (!gma || isRewardedLoading || isRewardedLoaded) return;
   try {
-    const { RewardedAd, RewardedAdEventType, TestIds } = gma;
-    const adUnitId = __DEV__ ? TestIds.REWARDED : ADMOB_CONFIG.rewardedId;
+    const { RewardedAd, RewardedAdEventType } = gma;
+    const adUnitId = getAdUnitId('rewarded');
 
     isRewardedLoading = true;
     rewardedInstance = RewardedAd.createForAdRequest(adUnitId, {
@@ -157,17 +177,26 @@ function preloadRewarded() {
     });
 
     rewardedInstance.addAdEventListener(RewardedAdEventType.LOADED, () => {
+      console.log('[AdMob] Rewarded video ad loaded');
       isRewardedLoaded = true;
       isRewardedLoading = false;
     });
 
-    rewardedInstance.addAdEventListener(RewardedAdEventType.ERROR, () => {
+    rewardedInstance.addAdEventListener(RewardedAdEventType.ERROR, (error: any) => {
+      console.warn('[AdMob] Rewarded ad failed to load:', error);
       isRewardedLoaded = false;
       isRewardedLoading = false;
+      // Retry preload after 15s delay
+      setTimeout(() => {
+        if (!isRewardedLoaded && !isRewardedLoading) {
+          preloadRewarded();
+        }
+      }, 15000);
     });
 
     rewardedInstance.load();
-  } catch {
+  } catch (error) {
+    console.warn('[AdMob] Error requesting rewarded ad:', error);
     isRewardedLoading = false;
   }
 }
@@ -178,13 +207,9 @@ export function showRewardedAd(
   adContext?: string
 ): boolean {
   const gma = getGoogleMobileAds();
+
+  // If native SDK is missing or ad is not ready, start loading and inform caller
   if (!gma || !rewardedInstance || !isRewardedLoaded) {
-    if (!gma && simulatedAdListener) {
-      simulatedAdListener('rewarded', () => {
-        onRewarded();
-      }, adContext);
-      return true;
-    }
     preloadRewarded();
     return false;
   }
@@ -201,6 +226,7 @@ export function showRewardedAd(
       unsubDismissed?.();
       unsubError?.();
       isRewardedLoaded = false;
+      rewardedInstance = null;
       preloadRewarded();
     };
 
@@ -224,19 +250,25 @@ export function showRewardedAd(
 
     unsubError = rewardedInstance.addAdEventListener(
       RewardedAdEventType.ERROR,
-      () => {
+      (error: any) => {
+        console.warn('[AdMob] Rewarded ad playback error:', error);
         cleanup();
         if (onDismissed) onDismissed();
       }
     );
 
-    rewardedInstance.show().catch(() => {
+    rewardedInstance.show().catch((error: any) => {
+      console.warn('[AdMob] Failed to display rewarded ad:', error);
       cleanup();
       if (onDismissed) onDismissed();
     });
 
     return true;
-  } catch {
+  } catch (error) {
+    console.warn('[AdMob] Rewarded show exception:', error);
+    isRewardedLoaded = false;
+    rewardedInstance = null;
+    preloadRewarded();
     return false;
   }
 }
@@ -251,8 +283,8 @@ export function AdMobBannerView({ style }: { style?: any }): React.ReactElement 
   }
 
   try {
-    const { BannerAd, BannerAdSize, TestIds } = gma;
-    const adUnitId = __DEV__ ? TestIds.BANNER : ADMOB_CONFIG.bannerId;
+    const { BannerAd, BannerAdSize } = gma;
+    const adUnitId = getAdUnitId('banner');
 
     return React.createElement(
       View,
@@ -261,10 +293,19 @@ export function AdMobBannerView({ style }: { style?: any }): React.ReactElement 
         unitId: adUnitId,
         size: BannerAdSize.ANCHORED_ADAPTIVE_BANNER,
         requestOptions: { requestNonPersonalizedAdsOnly: false },
-        onAdFailedToLoad: () => setHasError(true),
+        onAdLoaded: () => {
+          setHasError(false);
+        },
+        onAdFailedToLoad: (error: any) => {
+          console.warn('[AdMob] Banner failed to load:', error);
+          setHasError(true);
+          // Retry banner after 30 seconds
+          setTimeout(() => setHasError(false), 30000);
+        },
       })
     );
-  } catch {
+  } catch (error) {
+    console.warn('[AdMob] Error rendering BannerAd:', error);
     return null;
   }
 }

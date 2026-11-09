@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bubble Shooter: Pop Journey",
     "slug": "bubble-shooter",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.gravite.bubbleshooter",
-      "versionCode": 1,
+      "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0F0C20"
@@ -27,6 +27,7 @@
       ],
       "permissions": [
         "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.VIBRATE",
         "com.google.android.gms.permission.AD_ID"
       ]
@@ -47,13 +48,9 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "f7543aec-9cfa-44b8-b7e8-c55a92cbe57f"
+        "projectId": "ac5b3600-6ff5-4e17-a81f-ea1261b2e2e3"
       }
     },
-    "owner": "sabirmunna771s-team"
-  },
-  "react-native-google-mobile-ads": {
-    "android_app_id": "ca-app-pub-8090216489030865~1677851583",
-    "ios_app_id": "ca-app-pub-8090216489030865~1677851583"
+    "owner": "sabirmunna_771"
   }
 }

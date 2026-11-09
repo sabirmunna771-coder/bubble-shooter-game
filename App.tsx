@@ -58,7 +58,6 @@ import {
   showInterstitialAd,
   showRewardedAd,
   AdMobBannerView,
-  registerSimulatedAdListener,
 } from './src/services/admob';
 
 // Storage keys
@@ -234,14 +233,6 @@ function BubbleShooterApp() {
   const [levelStarsAwarded, setLevelStarsAwarded] = useState(3);
   const [interstitialCounter, setInterstitialCounter] = useState(0);
 
-  // AdMob Simulation (for Expo Go & Real-Time Test Verification)
-  const [simulatedAd, setSimulatedAd] = useState<{
-    type: 'interstitial' | 'rewarded';
-    adContext?: string;
-    onFinish: () => void;
-  } | null>(null);
-  const [adCountdown, setAdCountdown] = useState(3);
-
   // Aiming & Touch
   const [isAiming, setIsAiming] = useState(false);
   const [touchAim, setTouchAim] = useState<Point | null>(null);
@@ -307,39 +298,6 @@ function BubbleShooterApp() {
       }
     } catch {}
   }, [bgMusicPlayer, musicOn, activeModal]);
-
-  // Register AdMob Simulation Listener (Runs realistic test ads in Expo Go)
-  useEffect(() => {
-    registerSimulatedAdListener((type, onFinish, adContext) => {
-      setAdCountdown(type === 'rewarded' ? 5 : 3);
-      setSimulatedAd({
-        type,
-        adContext,
-        onFinish,
-      });
-    });
-    return () => {
-      registerSimulatedAdListener(null);
-    };
-  }, []);
-
-  // Ad Countdown Timer
-  useEffect(() => {
-    if (!simulatedAd) return;
-    if (adCountdown > 0) {
-      const t = setTimeout(() => setAdCountdown((c) => c - 1), 1000);
-      return () => clearTimeout(t);
-    }
-  }, [simulatedAd, adCountdown]);
-
-  const handleCloseSimulatedAd = () => {
-    if (!simulatedAd) return;
-    const finish = simulatedAd.onFinish;
-    setSimulatedAd(null);
-    setTimeout(() => {
-      finish();
-    }, 100);
-  };
 
   // Home Screen Continuous Floating Animation
   useEffect(() => {
@@ -602,12 +560,10 @@ function BubbleShooterApp() {
                 Alert.alert('Reward Unlocked', `+1 Free ${booster.toUpperCase()} added!`);
               });
               if (!shown) {
-                setBoosterInventory((prev) => {
-                  const updated = { ...prev, [booster]: prev[booster] + 1 };
-                  AsyncStorage.setItem(STORAGE_KEYS.BOOSTERS, JSON.stringify(updated));
-                  return updated;
-                });
-                Alert.alert('Reward Granted', `+1 Free ${booster.toUpperCase()} added!`);
+                Alert.alert(
+                  'Ad Loading',
+                  'The video ad is currently loading. Please check your internet connection and try again in a few moments.'
+                );
               }
             },
           },
@@ -885,10 +841,10 @@ function BubbleShooterApp() {
     );
 
     if (!success) {
-      setShotsLeft((prev) => prev + 5);
-      if (challengeTimer !== null) setChallengeTimer((prev) => (prev ?? 0) + 20);
-      setActiveModal('none');
-      Alert.alert('Second Chance!', '+5 Extra bubbles added!');
+      Alert.alert(
+        'Ad Loading',
+        'The video ad is currently loading. Please check your internet connection and try again in a moment.'
+      );
     }
   };
 
@@ -909,12 +865,10 @@ function BubbleShooterApp() {
     );
 
     if (!success) {
-      setCoins((prev) => {
-        const nc = prev + bonus;
-        AsyncStorage.setItem(STORAGE_KEYS.COINS, nc.toString());
-        return nc;
-      });
-      Alert.alert('Double Reward!', `+${bonus} bonus coins added!`);
+      Alert.alert(
+        'Ad Loading',
+        'The video ad is currently loading. Please check your internet connection and try again in a moment.'
+      );
     }
   };
 
@@ -1326,8 +1280,10 @@ function BubbleShooterApp() {
                   Alert.alert('Coins Earned!', '+100 Coins added!');
                 });
                 if (!shown) {
-                  setCoins((prev) => prev + 100);
-                  Alert.alert('Coins Earned!', '+100 Coins added!');
+                  Alert.alert(
+                    'Ad Loading',
+                    'The video ad is currently loading. Please check your internet connection and try again in a moment.'
+                  );
                 }
               }}
             >
@@ -1356,12 +1312,10 @@ function BubbleShooterApp() {
                   Alert.alert('Booster Pack!', '+1 of every booster added!');
                 });
                 if (!shown) {
-                  setBoosterInventory((prev) => ({
-                    bomb: prev.bomb + 1,
-                    laser: prev.laser + 1,
-                    rainbow: prev.rainbow + 1,
-                  }));
-                  Alert.alert('Booster Pack!', '+1 of every booster added!');
+                  Alert.alert(
+                    'Ad Loading',
+                    'The video ad is currently loading. Please check your internet connection and try again in a moment.'
+                  );
                 }
               }}
             >
@@ -1934,76 +1888,6 @@ function BubbleShooterApp() {
         </View>
       </Modal>
 
-      {/* 4. GOOGLE ADMOB TEST / SIMULATED AD MODAL */}
-      <Modal visible={Boolean(simulatedAd)} transparent animationType="fade">
-        <View style={styles.adModalBackdrop}>
-          <LinearGradient colors={['#10152B', '#080A14']} style={styles.adModalCard}>
-            {/* Ad Header */}
-            <View style={styles.adHeader}>
-              <View style={styles.adBadgeRow}>
-                <View style={styles.adBadge}>
-                  <Text style={styles.adBadgeText}>Ad</Text>
-                </View>
-                <Text style={styles.adPlatformText}>Google AdMob • Test Mode</Text>
-              </View>
-              {adCountdown > 0 ? (
-                <View style={styles.adCountdownPill}>
-                  <Text style={styles.adCountdownText}>Skip in {adCountdown}s</Text>
-                </View>
-              ) : (
-                <TouchableOpacity
-                  style={styles.adCloseButton}
-                  onPress={handleCloseSimulatedAd}
-                >
-                  <Text style={styles.adCloseButtonText}>✕ Close Ad</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {/* Ad Body */}
-            <View style={styles.adBody}>
-              <View style={styles.adIconContainer}>
-                <Text style={styles.adMainIcon}>
-                  {simulatedAd?.type === 'rewarded' ? '🎁' : '📢'}
-                </Text>
-              </View>
-              <Text style={styles.adTitle}>
-                {simulatedAd?.type === 'rewarded'
-                  ? 'Rewarded Video Ad'
-                  : 'Interstitial Full-Screen Ad'}
-              </Text>
-              <Text style={styles.adSubtitle}>
-                {simulatedAd?.adContext ? `${simulatedAd.adContext}` : 'Bubble Shooter Pop Galaxy'}
-              </Text>
-              <View style={styles.adCalloutBox}>
-                <Text style={styles.adCalloutText}>
-                  {simulatedAd?.type === 'rewarded'
-                    ? '✨ Watch full ad to earn extra boosters & double coin rewards!'
-                    : '🎮 Running in Expo Go mode. In Google Play release APK, real AdMob full-screen video/display ad will render here.'}
-                </Text>
-              </View>
-            </View>
-
-            {/* Ad Bottom Actions */}
-            <View style={styles.adBottomBar}>
-              {adCountdown === 0 ? (
-                <TouchableOpacity
-                  style={styles.adClaimButton}
-                  onPress={handleCloseSimulatedAd}
-                >
-                  <Text style={styles.adClaimButtonText}>
-                    {simulatedAd?.type === 'rewarded' ? 'CLAIM REWARD & RETURN' : 'CONTINUE GAME ➡️'}
-                  </Text>
-                </TouchableOpacity>
-              ) : (
-                <Text style={styles.adWaitText}>
-                  Please wait {adCountdown}s to {simulatedAd?.type === 'rewarded' ? 'claim reward' : 'skip'}...
-                </Text>
-              )}
-            </View>
-          </LinearGradient>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -2925,152 +2809,6 @@ const styles = StyleSheet.create({
     color: '#00E676',
     fontWeight: '900',
     fontSize: 13,
-  },
-  adModalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.88)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  adModalCard: {
-    width: '100%',
-    maxWidth: 380,
-    borderRadius: 24,
-    padding: 24,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.6,
-    shadowRadius: 20,
-    elevation: 25,
-  },
-  adHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 20,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  adBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  adBadge: {
-    backgroundColor: '#FBBC04',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  adBadgeText: {
-    color: '#000',
-    fontSize: 11,
-    fontWeight: '900',
-  },
-  adPlatformText: {
-    color: '#9E9E9E',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  adCountdownPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  adCountdownText: {
-    color: '#FFD54F',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  adCloseButton: {
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-  },
-  adCloseButtonText: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  adBody: {
-    alignItems: 'center',
-    paddingVertical: 18,
-  },
-  adIconContainer: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  adMainIcon: {
-    fontSize: 38,
-  },
-  adTitle: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '900',
-    textAlign: 'center',
-    marginBottom: 6,
-    letterSpacing: 0.5,
-  },
-  adSubtitle: {
-    color: '#4285F4',
-    fontSize: 14,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 18,
-  },
-  adCalloutBox: {
-    backgroundColor: 'rgba(66, 133, 244, 0.12)',
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(66, 133, 244, 0.3)',
-    width: '100%',
-  },
-  adCalloutText: {
-    color: '#D1E3FF',
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: 'center',
-  },
-  adBottomBar: {
-    marginTop: 20,
-    alignItems: 'center',
-  },
-  adClaimButton: {
-    backgroundColor: '#00E676',
-    width: '100%',
-    paddingVertical: 14,
-    borderRadius: 16,
-    alignItems: 'center',
-    shadowColor: '#00E676',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  adClaimButtonText: {
-    color: '#000',
-    fontSize: 15,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  adWaitText: {
-    color: '#8980B2',
-    fontSize: 13,
-    fontWeight: '600',
   },
   pauseResumeButton: {
     width: '100%',
