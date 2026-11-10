@@ -56,7 +56,7 @@ import { soundManager } from './src/game/sound';
 import {
   initializeAdMob,
   showInterstitialAd,
-  showRewardedAd,
+  requestAndShowRewardedAd,
   AdMobBannerView,
 } from './src/services/admob';
 
@@ -180,11 +180,11 @@ function BubbleShooterApp() {
   const [gameMode, setGameMode] = useState<'normal' | 'challenge'>('normal');
   const [currentChallenge, setCurrentChallenge] = useState<ChallengeType | null>(null);
 
-  // Arena Dimensions
+  // Arena Dimensions (dynamically measured via onLayout so banner ad never clips off-screen)
   const arenaWidth = windowWidth;
-  const headerHeight = 110 + insets.top;
-  const bottomBarHeight = 135 + insets.bottom;
-  const arenaHeight = Math.max(300, windowHeight - headerHeight - bottomBarHeight);
+  const [measuredArenaHeight, setMeasuredArenaHeight] = useState<number | null>(null);
+  const estimatedArenaHeight = Math.max(300, windowHeight - (90 + insets.top) - (190 + insets.bottom));
+  const arenaHeight = measuredArenaHeight ?? estimatedArenaHeight;
 
   const diameter = useMemo(() => bubbleDiameter(arenaWidth), [arenaWidth]);
   const cannonPosition = useMemo(
@@ -227,11 +227,31 @@ function BubbleShooterApp() {
   const [musicOn, setMusicOn] = useState(true);
   const [hapticsOn, setHapticsOn] = useState(true);
 
-  // Modals
+  // Modals & Ads
   type ModalType = 'none' | 'win' | 'gameover' | 'pause';
   const [activeModal, setActiveModal] = useState<ModalType>('none');
   const [levelStarsAwarded, setLevelStarsAwarded] = useState(3);
-  const [interstitialCounter, setInterstitialCounter] = useState(0);
+  const [isLoadingRewardedAd, setIsLoadingRewardedAd] = useState(false);
+
+  // Shared helper for all Rewarded Video Ad placements
+  const triggerRewardedAd = useCallback(async (onRewarded: () => void) => {
+    if (isLoadingRewardedAd) return;
+    setIsLoadingRewardedAd(true);
+    try {
+      await requestAndShowRewardedAd(
+        onRewarded,
+        undefined,
+        () => {
+          Alert.alert(
+            'Ad Not Ready',
+            'No video ad is available right now. Please check your internet connection and try again in a moment.'
+          );
+        }
+      );
+    } finally {
+      setIsLoadingRewardedAd(false);
+    }
+  }, [isLoadingRewardedAd]);
 
   // Aiming & Touch
   const [isAiming, setIsAiming] = useState(false);
@@ -550,7 +570,7 @@ function BubbleShooterApp() {
           {
             text: 'Watch Ad',
             onPress: () => {
-              const shown = showRewardedAd(() => {
+              void triggerRewardedAd(() => {
                 setBoosterInventory((prev) => {
                   const updated = { ...prev, [booster]: prev[booster] + 1 };
                   AsyncStorage.setItem(STORAGE_KEYS.BOOSTERS, JSON.stringify(updated));
@@ -559,12 +579,6 @@ function BubbleShooterApp() {
                 soundManager.playWin();
                 Alert.alert('Reward Unlocked', `+1 Free ${booster.toUpperCase()} added!`);
               });
-              if (!shown) {
-                Alert.alert(
-                  'Ad Loading',
-                  'The video ad is currently loading. Please check your internet connection and try again in a few moments.'
-                );
-              }
             },
           },
         ]
@@ -829,47 +843,27 @@ function BubbleShooterApp() {
 
   // Rewarded Ad for Extra Shots
   const handleContinueWithAd = () => {
-    const success = showRewardedAd(
-      () => {
-        setShotsLeft((prev) => prev + 5);
-        if (challengeTimer !== null) setChallengeTimer((prev) => (prev ?? 0) + 20);
-        setActiveModal('none');
-        soundManager.playWin();
-        Alert.alert('Second Chance!', '+5 Extra bubbles added. Shoot to win!');
-      },
-      () => {}
-    );
-
-    if (!success) {
-      Alert.alert(
-        'Ad Loading',
-        'The video ad is currently loading. Please check your internet connection and try again in a moment.'
-      );
-    }
+    void triggerRewardedAd(() => {
+      setShotsLeft((prev) => prev + 5);
+      if (challengeTimer !== null) setChallengeTimer((prev) => (prev ?? 0) + 20);
+      setActiveModal('none');
+      soundManager.playWin();
+      Alert.alert('Second Chance!', '+5 Extra bubbles added. Shoot to win!');
+    });
   };
 
   // Rewarded Ad for Double Coins
   const handleDoubleWinCoins = () => {
     const bonus = gameMode === 'challenge' ? 300 : 50 + levelStarsAwarded * 25;
-    const success = showRewardedAd(
-      () => {
-        setCoins((prev) => {
-          const nc = prev + bonus;
-          AsyncStorage.setItem(STORAGE_KEYS.COINS, nc.toString());
-          return nc;
-        });
-        soundManager.playWin();
-        Alert.alert('Double Reward!', `+${bonus} bonus coins added!`);
-      },
-      () => {}
-    );
-
-    if (!success) {
-      Alert.alert(
-        'Ad Loading',
-        'The video ad is currently loading. Please check your internet connection and try again in a moment.'
-      );
-    }
+    void triggerRewardedAd(() => {
+      setCoins((prev) => {
+        const nc = prev + bonus;
+        AsyncStorage.setItem(STORAGE_KEYS.COINS, nc.toString());
+        return nc;
+      });
+      soundManager.playWin();
+      Alert.alert('Double Reward!', `+${bonus} bonus coins added!`);
+    });
   };
 
   // Trajectory Interpolation for Flying Bubble
@@ -1134,6 +1128,7 @@ function BubbleShooterApp() {
               );
             })}
           </ScrollView>
+          <AdMobBannerView style={styles.adBanner} />
         </View>
       )}
 
@@ -1176,6 +1171,7 @@ function BubbleShooterApp() {
               );
             })}
           </ScrollView>
+          <AdMobBannerView style={styles.adBanner} />
         </View>
       )}
 
@@ -1243,7 +1239,7 @@ function BubbleShooterApp() {
 
             <View style={styles.settingsInfoSection}>
               <Text style={styles.settingsInfoTitle}>Bubble Shooter: Pop Journey</Text>
-              <Text style={styles.settingsInfoSub}>Version 1.0.0 • Made with ❤️</Text>
+              <Text style={styles.settingsInfoSub}>Version 1.0.3 • Made with ❤️</Text>
             </View>
           </View>
         </View>
@@ -1266,11 +1262,12 @@ function BubbleShooterApp() {
 
           <Text style={styles.challengesSubtitle}>Watch short video ads to claim free coins & powerups!</Text>
 
-          <View style={{ paddingHorizontal: 16 }}>
+          <View style={{ paddingHorizontal: 16, flex: 1 }}>
             <TouchableOpacity
               style={styles.rewardShopItem}
+              disabled={isLoadingRewardedAd}
               onPress={() => {
-                const shown = showRewardedAd(() => {
+                void triggerRewardedAd(() => {
                   setCoins((prev) => {
                     const nc = prev + 100;
                     AsyncStorage.setItem(STORAGE_KEYS.COINS, nc.toString());
@@ -1279,12 +1276,6 @@ function BubbleShooterApp() {
                   soundManager.playWin();
                   Alert.alert('Coins Earned!', '+100 Coins added!');
                 });
-                if (!shown) {
-                  Alert.alert(
-                    'Ad Loading',
-                    'The video ad is currently loading. Please check your internet connection and try again in a moment.'
-                  );
-                }
               }}
             >
               <Text style={styles.rewardShopIcon}>🪙</Text>
@@ -1292,13 +1283,16 @@ function BubbleShooterApp() {
                 <Text style={styles.rewardShopTitle}>+100 Gold Coins</Text>
                 <Text style={styles.rewardShopSub}>Instant coin boost</Text>
               </View>
-              <Text style={styles.rewardShopAction}>FREE 📺</Text>
+              <Text style={styles.rewardShopAction}>
+                {isLoadingRewardedAd ? '⏳ LOADING' : 'FREE 📺'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.rewardShopItem}
+              disabled={isLoadingRewardedAd}
               onPress={() => {
-                const shown = showRewardedAd(() => {
+                void triggerRewardedAd(() => {
                   setBoosterInventory((prev) => {
                     const updated = {
                       bomb: prev.bomb + 1,
@@ -1311,12 +1305,6 @@ function BubbleShooterApp() {
                   soundManager.playWin();
                   Alert.alert('Booster Pack!', '+1 of every booster added!');
                 });
-                if (!shown) {
-                  Alert.alert(
-                    'Ad Loading',
-                    'The video ad is currently loading. Please check your internet connection and try again in a moment.'
-                  );
-                }
               }}
             >
               <Text style={styles.rewardShopIcon}>🎒</Text>
@@ -1324,9 +1312,12 @@ function BubbleShooterApp() {
                 <Text style={styles.rewardShopTitle}>Booster Bundle</Text>
                 <Text style={styles.rewardShopSub}>+1 Bomb, +1 Laser, +1 Rainbow</Text>
               </View>
-              <Text style={styles.rewardShopAction}>FREE 📺</Text>
+              <Text style={styles.rewardShopAction}>
+                {isLoadingRewardedAd ? '⏳ LOADING' : 'FREE 📺'}
+              </Text>
             </TouchableOpacity>
           </View>
+          <AdMobBannerView style={styles.adBanner} />
         </View>
       )}
 
@@ -1397,7 +1388,16 @@ function BubbleShooterApp() {
           </View>
 
           {/* Main Game Arena Canvas */}
-          <View style={[styles.arena, { height: arenaHeight }]} {...panResponder.panHandlers}>
+          <View
+            style={styles.arena}
+            onLayout={(e) => {
+              const h = e.nativeEvent.layout.height;
+              if (h > 100 && Math.abs((measuredArenaHeight ?? 0) - h) > 1) {
+                setMeasuredArenaHeight(h);
+              }
+            }}
+            {...panResponder.panHandlers}
+          >
             {/* Fixed Bubbles on Board */}
             {board.map((row, rIdx) =>
               row.map((color, cIdx) => {
@@ -1697,9 +1697,12 @@ function BubbleShooterApp() {
             <TouchableOpacity
               style={styles.doubleRewardButton}
               onPress={handleDoubleWinCoins}
+              disabled={isLoadingRewardedAd}
               activeOpacity={0.8}
             >
-              <Text style={styles.doubleRewardText}>📺 Watch Ad for 2X Coins</Text>
+              <Text style={styles.doubleRewardText}>
+                {isLoadingRewardedAd ? '⏳ Loading Video Ad...' : '📺 Watch Ad for 2X Coins'}
+              </Text>
             </TouchableOpacity>
 
             <View style={styles.modalActionsRow}>
@@ -1749,9 +1752,12 @@ function BubbleShooterApp() {
             <TouchableOpacity
               style={styles.continueAdButton}
               onPress={handleContinueWithAd}
+              disabled={isLoadingRewardedAd}
               activeOpacity={0.8}
             >
-              <Text style={styles.continueAdText}>📺 Continue (+5 Shots Free)</Text>
+              <Text style={styles.continueAdText}>
+                {isLoadingRewardedAd ? '⏳ Loading Video Ad...' : '📺 Continue (+5 Shots Free)'}
+              </Text>
             </TouchableOpacity>
 
             <View style={styles.modalActionsRow}>
@@ -2408,6 +2414,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   arena: {
+    flex: 1,
     position: 'relative',
     width: '100%',
     overflow: 'hidden',
@@ -2497,13 +2504,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#0A061C',
     borderTopWidth: 1,
     borderTopColor: 'rgba(255,255,255,0.1)',
-    paddingTop: 8,
+    paddingTop: 6,
   },
   boostersTray: {
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 16,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   boosterButton: {
     width: 44,
@@ -2544,7 +2551,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-around',
     paddingHorizontal: 20,
-    paddingVertical: 6,
+    paddingVertical: 3,
   },
   swapBubbleButton: {
     alignItems: 'center',
