@@ -243,8 +243,8 @@ function BubbleShooterApp() {
         undefined,
         () => {
           Alert.alert(
-            'Ad Not Ready',
-            'No video ad is available right now. Please check your internet connection and try again in a moment.'
+            'Ad Loading',
+            'AdMob is currently preparing video ads for your app. Please try again in a moment.'
           );
         }
       );

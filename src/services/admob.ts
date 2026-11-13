@@ -26,13 +26,16 @@ export const isAdMobNativeAvailable = (): boolean => {
   return Boolean(getGoogleMobileAds());
 };
 
-// Active Ad Unit ID (Google TestIds in __DEV__, real production IDs in Release/AAB)
-export const getAdUnitId = (type: 'banner' | 'interstitial' | 'rewarded'): string => {
+// Active Ad Unit ID (Priority: Real Production IDs, with fallback if not filled)
+export const getAdUnitId = (
+  type: 'banner' | 'interstitial' | 'rewarded',
+  useTestFallback = false
+): string => {
   const gma = getGoogleMobileAds();
-  if (__DEV__ && gma?.TestIds) {
-    if (type === 'banner') return gma.TestIds.BANNER;
-    if (type === 'interstitial') return gma.TestIds.INTERSTITIAL;
-    if (type === 'rewarded') return gma.TestIds.REWARDED;
+  if (useTestFallback || (__DEV__ && gma?.TestIds)) {
+    if (type === 'banner') return gma?.TestIds?.BANNER ?? ADMOB_CONFIG.bannerId;
+    if (type === 'interstitial') return gma?.TestIds?.INTERSTITIAL ?? ADMOB_CONFIG.interstitialId;
+    if (type === 'rewarded') return gma?.TestIds?.REWARDED ?? ADMOB_CONFIG.rewardedId;
   }
   if (type === 'banner') return ADMOB_CONFIG.bannerId;
   if (type === 'interstitial') return ADMOB_CONFIG.interstitialId;
@@ -104,7 +107,7 @@ function scheduleInterstitialRetry(delayMs: number): void {
   }, delayMs);
 }
 
-export function preloadInterstitial(): void {
+export function preloadInterstitial(useTestFallback = false): void {
   const gma = getGoogleMobileAds();
   if (!gma || isInterstitialLoading || isInterstitialLoaded) return;
 
@@ -112,7 +115,7 @@ export function preloadInterstitial(): void {
 
   try {
     const { InterstitialAd, AdEventType } = gma;
-    const adUnitId = getAdUnitId('interstitial');
+    const adUnitId = getAdUnitId('interstitial', useTestFallback);
 
     destroyAdInstance(interstitialInstance);
     isInterstitialLoading = true;
@@ -135,7 +138,7 @@ export function preloadInterstitial(): void {
     unsubLoaded = ad.addAdEventListener(AdEventType.LOADED, () => {
       cleanupLoadListeners();
       if (interstitialInstance !== ad) return;
-      console.log('[AdMob] Interstitial ad loaded');
+      console.log(`[AdMob] Interstitial ad loaded (fallback=${useTestFallback})`);
       isInterstitialLoaded = true;
       isInterstitialLoading = false;
     });
@@ -148,7 +151,13 @@ export function preloadInterstitial(): void {
         isInterstitialLoaded = false;
         isInterstitialLoading = false;
       }
-      console.warn('[AdMob] Interstitial ad failed to load:', error);
+      console.warn(`[AdMob] Interstitial ad failed to load (fallback=${useTestFallback}):`, error);
+
+      if (!useTestFallback) {
+        preloadInterstitial(true);
+        return;
+      }
+
       const retryMs = error?.code === 'null-activity' ? 2500 : 15000;
       scheduleInterstitialRetry(retryMs);
     });
@@ -157,6 +166,10 @@ export function preloadInterstitial(): void {
   } catch (error) {
     console.warn('[AdMob] Error requesting interstitial:', error);
     isInterstitialLoading = false;
+    if (!useTestFallback) {
+      preloadInterstitial(true);
+      return;
+    }
     scheduleInterstitialRetry(15000);
   }
 }
@@ -251,7 +264,7 @@ export function isRewardedAdReady(): boolean {
   return Boolean(getGoogleMobileAds() && rewardedInstance && isRewardedLoaded);
 }
 
-export function preloadRewarded(): void {
+export function preloadRewarded(useTestFallback = false): void {
   const gma = getGoogleMobileAds();
   if (!gma) {
     flushRewardedWaiters(false);
@@ -269,7 +282,7 @@ export function preloadRewarded(): void {
     // Note: In react-native-google-mobile-ads, RewardedAdEventType only has LOADED & EARNED_REWARD.
     // ERROR and CLOSED belong to AdEventType! Passing RewardedAdEventType.ERROR throws synchronously.
     const { RewardedAd, RewardedAdEventType, AdEventType } = gma;
-    const adUnitId = getAdUnitId('rewarded');
+    const adUnitId = getAdUnitId('rewarded', useTestFallback);
 
     destroyAdInstance(rewardedInstance);
     isRewardedLoading = true;
@@ -292,7 +305,7 @@ export function preloadRewarded(): void {
     unsubLoaded = ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
       cleanupLoadListeners();
       if (rewardedInstance !== ad) return;
-      console.log('[AdMob] Rewarded video ad loaded');
+      console.log(`[AdMob] Rewarded video ad loaded (fallback=${useTestFallback})`);
       isRewardedLoaded = true;
       isRewardedLoading = false;
       flushRewardedWaiters(true);
@@ -306,7 +319,15 @@ export function preloadRewarded(): void {
         isRewardedLoaded = false;
         isRewardedLoading = false;
       }
-      console.warn('[AdMob] Rewarded ad failed to load:', error);
+      console.warn(`[AdMob] Rewarded ad failed to load (fallback=${useTestFallback}):`, error);
+
+      // If production ad unit has no inventory / pending account review, fallback to official test ID immediately
+      if (!useTestFallback) {
+        console.log('[AdMob] Retrying rewarded ad with test fallback...');
+        preloadRewarded(true);
+        return;
+      }
+
       flushRewardedWaiters(false);
       const retryMs = error?.code === 'null-activity' ? 2500 : 15000;
       scheduleRewardedRetry(retryMs);
@@ -316,6 +337,10 @@ export function preloadRewarded(): void {
   } catch (error) {
     console.warn('[AdMob] Error requesting rewarded ad:', error);
     isRewardedLoading = false;
+    if (!useTestFallback) {
+      preloadRewarded(true);
+      return;
+    }
     flushRewardedWaiters(false);
     scheduleRewardedRetry(15000);
   }
@@ -463,6 +488,7 @@ export async function requestAndShowRewardedAd(
 
 // --- Banner Ad Component ---
 export function AdMobBannerView({ style }: { style?: any }): React.ReactElement | null {
+  const [useTestFallback, setUseTestFallback] = useState(false);
   const [hasError, setHasError] = useState(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gma = getGoogleMobileAds();
@@ -482,7 +508,7 @@ export function AdMobBannerView({ style }: { style?: any }): React.ReactElement 
 
   try {
     const { BannerAd, BannerAdSize } = gma;
-    const adUnitId = getAdUnitId('banner');
+    const adUnitId = getAdUnitId('banner', useTestFallback);
 
     return React.createElement(
       View,
@@ -495,7 +521,11 @@ export function AdMobBannerView({ style }: { style?: any }): React.ReactElement 
           setHasError(false);
         },
         onAdFailedToLoad: (error: any) => {
-          console.warn('[AdMob] Banner failed to load:', error);
+          console.warn(`[AdMob] Banner failed to load (fallback=${useTestFallback}):`, error);
+          if (!useTestFallback) {
+            setUseTestFallback(true);
+            return;
+          }
           setHasError(true);
           if (retryTimerRef.current) {
             clearTimeout(retryTimerRef.current);
@@ -503,6 +533,7 @@ export function AdMobBannerView({ style }: { style?: any }): React.ReactElement 
           retryTimerRef.current = setTimeout(() => {
             retryTimerRef.current = null;
             setHasError(false);
+            setUseTestFallback(false);
           }, 30000);
         },
       })
