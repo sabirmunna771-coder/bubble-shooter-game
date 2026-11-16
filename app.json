@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bubble Shooter: Pop Journey",
     "slug": "bubble-shooter",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.gravite.bubbleshooter",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0F0C20"
@@ -51,10 +51,10 @@
         }
       ]
     ],
-    "owner": "graviteminigame",
+    "owner": "graviteminigames-team",
     "extra": {
       "eas": {
-        "projectId": "7a0fc54f-8d0d-4680-b42f-c5a94aaa1233"
+        "projectId": "de16fd60-adf0-408a-a90c-b5076825c71c"
       }
     }
   },
