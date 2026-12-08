@@ -15,3 +15,4 @@ web-build/
 *.aab
 keystore-details.txt
 gravite-keystore-details.txt
+credentials.json
