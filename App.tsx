@@ -168,6 +168,181 @@ const GlossyBubble = React.memo(
   }
 );
 
+// --- Memoized board: re-renders only when the board itself changes, so aiming
+// (which updates many times per second during a drag) no longer re-renders
+// ~90 SVG bubbles on every touch move.
+const BubbleBoardView = React.memo(
+  ({
+    board,
+    arenaWidth,
+    diameter,
+  }: {
+    board: BubbleBoard;
+    arenaWidth: number;
+    diameter: number;
+  }) => (
+    <>
+      {board.map((row, rIdx) =>
+        row.map((color, cIdx) => {
+          if (!color) return null;
+          const pt = cellCenter({ row: rIdx, column: cIdx }, arenaWidth, diameter);
+          return (
+            <View
+              key={`${rIdx}-${cIdx}`}
+              style={[
+                styles.bubblePosition,
+                {
+                  left: pt.x - diameter / 2,
+                  top: pt.y - diameter / 2,
+                  width: diameter,
+                  height: diameter,
+                },
+              ]}
+            >
+              <GlossyBubble color={color} diameter={diameter} />
+            </View>
+          );
+        }),
+      )}
+    </>
+  ),
+);
+
+// --- Memoized aim guide: only the trajectory lines re-render while aiming.
+const AimGuide = React.memo(
+  ({
+    points,
+    landingCell,
+    arenaWidth,
+    diameter,
+    color,
+    boosterActive,
+  }: {
+    points: Point[];
+    landingCell: GridCell | null;
+    arenaWidth: number;
+    diameter: number;
+    color: string;
+    boosterActive: boolean;
+  }) => (
+    <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+      {points.map((pt, idx) => {
+        if (idx === 0) return null;
+        const prev = points[idx - 1];
+        return (
+          <Line
+            key={idx}
+            x1={prev.x}
+            y1={prev.y}
+            x2={pt.x}
+            y2={pt.y}
+            stroke={color}
+            strokeWidth="3.5"
+            strokeDasharray="9, 7"
+            strokeLinecap="round"
+            opacity={0.85}
+          />
+        );
+      })}
+      {landingCell && (
+        <Circle
+          cx={cellCenter(landingCell, arenaWidth, diameter).x}
+          cy={cellCenter(landingCell, arenaWidth, diameter).y}
+          r={diameter * 0.46}
+          stroke="#FFFFFF"
+          strokeWidth="2.5"
+          fill={boosterActive ? 'rgba(255,215,0,0.25)' : `${color}40`}
+          strokeDasharray="5, 5"
+        />
+      )}
+    </Svg>
+  ),
+);
+
+// --- Self-animated pop burst: scales + fades on the native driver, so the
+// pop effect never blocks the JS thread.
+const PopBurst = React.memo(
+  ({ x, y, color, diameter }: { x: number; y: number; color: BubbleColor; diameter: number }) => {
+    const anim = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+      Animated.timing(anim, {
+        toValue: 1,
+        duration: 420,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+    }, [anim]);
+    return (
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.popBurst,
+          {
+            left: x - diameter * 0.75,
+            top: y - diameter * 0.75,
+            opacity: anim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 0] }),
+            transform: [
+              { scale: anim.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1.2] }) },
+            ],
+          },
+        ]}
+      >
+        <Svg width={diameter * 1.5} height={diameter * 1.5}>
+          <Circle
+            cx={diameter * 0.75}
+            cy={diameter * 0.75}
+            r={diameter * 0.65}
+            fill="none"
+            stroke={color}
+            strokeWidth="4"
+            opacity={0.9}
+          />
+          <Circle
+            cx={diameter * 0.75}
+            cy={diameter * 0.75}
+            r={diameter * 0.28}
+            fill="#FFF"
+            opacity={0.8}
+          />
+        </Svg>
+      </Animated.View>
+    );
+  },
+);
+
+// --- Self-animated floating score: rises + fades on the native driver.
+const FloatingScore = React.memo(
+  ({ x, y, text }: { x: number; y: number; text: string }) => {
+    const anim = useRef(new Animated.Value(0)).current;
+    useEffect(() => {
+      Animated.timing(anim, {
+        toValue: 1,
+        duration: 750,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+    }, [anim]);
+    return (
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.floatingScore,
+          {
+            left: x - 45,
+            top: y - 25,
+            opacity: anim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] }),
+            transform: [
+              { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [0, -22] }) },
+            ],
+          },
+        ]}
+      >
+        <Text style={styles.floatingScoreText}>{text}</Text>
+      </Animated.View>
+    );
+  },
+);
+
 type ScreenType = 'home' | 'game' | 'levels' | 'challenges' | 'settings' | 'shop';
 
 // Main Application Component
@@ -258,6 +433,26 @@ function BubbleShooterApp() {
   const [touchAim, setTouchAim] = useState<Point | null>(null);
   const [isShooting, setIsShooting] = useState(false);
 
+  // Refs mirror the fast-changing aim/shoot state so the PanResponder can be
+  // created once instead of being rebuilt on every touch move.
+  const isShootingRef = useRef(isShooting);
+  const activeModalRef = useRef(activeModal);
+  const currentScreenRef = useRef(currentScreen);
+  const isAimingRef = useRef(false);
+  const touchAimRef = useRef<Point | null>(null);
+  const cannonPositionRef = useRef(cannonPosition);
+  const executeShotRef = useRef<(direction: Point) => void>(() => {});
+  const pulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+  const clearEffectsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Keep the refs in sync after every render (cheap assignments, no re-render).
+  useEffect(() => {
+    isShootingRef.current = isShooting;
+    activeModalRef.current = activeModal;
+    currentScreenRef.current = currentScreen;
+    cannonPositionRef.current = cannonPosition;
+  });
+
   // Animations
   const shotAnim = useRef(new Animated.Value(0)).current;
   const swapAnim = useRef(new Animated.Value(0)).current;
@@ -321,7 +516,7 @@ function BubbleShooterApp() {
 
   // Home Screen Continuous Floating Animation
   useEffect(() => {
-    Animated.loop(
+    const floatLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(homeFloatAnim, {
           toValue: 1,
@@ -335,10 +530,11 @@ function BubbleShooterApp() {
           easing: Easing.inOut(Easing.sin),
           useNativeDriver: true,
         }),
-      ])
-    ).start();
+      ]),
+    );
+    floatLoop.start();
 
-    Animated.loop(
+    const pulseLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(playButtonPulse, {
           toValue: 1.06,
@@ -352,14 +548,22 @@ function BubbleShooterApp() {
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
         }),
-      ])
-    ).start();
+      ]),
+    );
+    pulseLoop.start();
+
+    return () => {
+      floatLoop.stop();
+      pulseLoop.stop();
+    };
   }, [homeFloatAnim, playButtonPulse]);
 
-  // Low Shots Pulse
+  // Low Shots Pulse (stops any previous loop before starting a new one)
   useEffect(() => {
+    pulseLoopRef.current?.stop();
+    pulseLoopRef.current = null;
     if (shotsLeft <= 5 && shotsLeft > 0 && currentScreen === 'game') {
-      Animated.loop(
+      const loop = Animated.loop(
         Animated.sequence([
           Animated.timing(pulseAnim, {
             toValue: 1.15,
@@ -371,11 +575,17 @@ function BubbleShooterApp() {
             duration: 400,
             useNativeDriver: true,
           }),
-        ])
-      ).start();
+        ]),
+      );
+      pulseLoopRef.current = loop;
+      loop.start();
     } else {
       pulseAnim.setValue(1);
     }
+    return () => {
+      pulseLoopRef.current?.stop();
+      pulseLoopRef.current = null;
+    };
   }, [shotsLeft, pulseAnim, currentScreen]);
 
   // Challenge Mode Countdown Timer
@@ -501,44 +711,60 @@ function BubbleShooterApp() {
     return traceShot(board, arenaWidth, arenaHeight, dir);
   }, [isAiming, touchAim, board, arenaWidth, arenaHeight, cannonPosition]);
 
-  // Touch Handler for Responsive Aiming & Shooting
+  // Touch Handler for Responsive Aiming & Shooting.
+  // Created once: handlers read the latest state from refs, so dragging no
+  // longer rebuilds the responder (and the whole screen) on every touch move.
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => !isShooting && activeModal === 'none' && currentScreen === 'game',
-        onMoveShouldSetPanResponder: () => !isShooting && activeModal === 'none' && currentScreen === 'game',
+        onStartShouldSetPanResponder: () =>
+          !isShootingRef.current &&
+          activeModalRef.current === 'none' &&
+          currentScreenRef.current === 'game',
+        onMoveShouldSetPanResponder: () =>
+          !isShootingRef.current &&
+          activeModalRef.current === 'none' &&
+          currentScreenRef.current === 'game',
         onPanResponderGrant: (evt) => {
           const { locationX, locationY } = evt.nativeEvent;
-          if (locationY < cannonPosition.y + 10) {
+          if (locationY < cannonPositionRef.current.y + 10) {
+            isAimingRef.current = true;
+            touchAimRef.current = { x: locationX, y: locationY };
             setIsAiming(true);
-            setTouchAim({ x: locationX, y: locationY });
+            setTouchAim(touchAimRef.current);
           }
         },
         onPanResponderMove: (evt) => {
           const { locationX, locationY } = evt.nativeEvent;
-          if (locationY < cannonPosition.y + 10) {
-            setTouchAim({ x: locationX, y: locationY });
+          if (locationY < cannonPositionRef.current.y + 10) {
+            touchAimRef.current = { x: locationX, y: locationY };
+            setTouchAim(touchAimRef.current);
           }
         },
         onPanResponderRelease: () => {
-          if (!isAiming || !touchAim || isShooting) {
-            setIsAiming(false);
-            setTouchAim(null);
-            return;
-          }
-          const dir = {
-            x: touchAim.x - cannonPosition.x,
-            y: touchAim.y - cannonPosition.y,
-          };
+          const aim = touchAimRef.current;
+          const wasAiming = isAimingRef.current;
+          isAimingRef.current = false;
+          touchAimRef.current = null;
           setIsAiming(false);
           setTouchAim(null);
-
+          if (!wasAiming || !aim || isShootingRef.current) return;
+          const dir = {
+            x: aim.x - cannonPositionRef.current.x,
+            y: aim.y - cannonPositionRef.current.y,
+          };
           if (dir.y < -15) {
-            executeShot(dir);
+            executeShotRef.current(dir);
           }
         },
+        onPanResponderTerminate: () => {
+          isAimingRef.current = false;
+          touchAimRef.current = null;
+          setIsAiming(false);
+          setTouchAim(null);
+        },
       }),
-    [isShooting, activeModal, currentScreen, isAiming, touchAim, cannonPosition, board, arenaWidth, arenaHeight]
+    [],
   );
 
   // Swap Current and Next Bubble with Spin Animation
@@ -624,11 +850,16 @@ function BubbleShooterApp() {
       toValue: 1,
       duration: flightDuration,
       easing: Easing.linear,
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start(() => {
       handleShotLanding(trace.landingCell!, activeBooster, currentBubble);
     });
   };
+
+  // Keep the stable PanResponder pointed at the latest shot logic.
+  useEffect(() => {
+    executeShotRef.current = executeShot;
+  });
 
   // Resolve Landing, Matches, Combos, and Dropped Bubbles
   const handleShotLanding = (
@@ -658,6 +889,7 @@ function BubbleShooterApp() {
 
     const poppedCount = result.popped;
     const droppedCount = result.dropped;
+    let earned = 0;
 
     if (poppedCount > 0) {
       const nextCombo = combo + 1;
@@ -676,15 +908,15 @@ function BubbleShooterApp() {
       setFeverActive(newFeverActive);
 
       const multiplier = (newFeverActive ? 2 : 1) * Math.min(nextCombo, 5);
-      const earned = (poppedCount * 100 + droppedCount * 250) * multiplier;
-      setScore((prev) => {
-        const ns = prev + earned;
-        if (ns > highScore) {
-          setHighScore(ns);
-          AsyncStorage.setItem(STORAGE_KEYS.HIGH_SCORE, ns.toString());
-        }
-        return ns;
-      });
+      earned = (poppedCount * 100 + droppedCount * 250) * multiplier;
+      // Score/high-score are updated directly, never inside a state updater
+      // (updaters must stay side-effect free: React may invoke them twice).
+      const newScore = score + earned;
+      setScore(newScore);
+      if (newScore > highScore) {
+        setHighScore(newScore);
+        AsyncStorage.setItem(STORAGE_KEYS.HIGH_SCORE, newScore.toString());
+      }
 
       const impactCenter = cellCenter(cell, arenaWidth, diameter);
       setPoppingEffects((prev) => [
@@ -716,7 +948,7 @@ function BubbleShooterApp() {
             toValue: arenaHeight - 16,
             duration: 550 + idx * 35,
             easing: Easing.bezier(0.3, 0, 0.8, 1),
-            useNativeDriver: false,
+            useNativeDriver: true,
           }).start(() => {
             soundManager.playBucketBounce(100);
             soundManager.triggerDropHaptics();
@@ -739,7 +971,13 @@ function BubbleShooterApp() {
 
     setBoard(result.board);
 
-    setTimeout(() => {
+    // Restart (don't stack) the effects-clear timer, so a fast follow-up shot
+    // can't have its effects wiped by the previous shot's timer.
+    if (clearEffectsTimeoutRef.current) {
+      clearTimeout(clearEffectsTimeoutRef.current);
+    }
+    clearEffectsTimeoutRef.current = setTimeout(() => {
+      clearEffectsTimeoutRef.current = null;
       setPoppingEffects([]);
       setFloatingScores([]);
       setDroppedBubblesEffect([]);
@@ -748,10 +986,10 @@ function BubbleShooterApp() {
     const remainingShots = shotsLeft - 1;
     setShotsLeft(remainingShots);
 
-    // Check Victory
+    // Check Victory (include this shot's points: `score` is still pre-shot here).
     const remainingBubbles = countBubbles(result.board);
     if (remainingBubbles === 0) {
-      handleLevelWin(score + remainingShots * 150);
+      handleLevelWin(score + earned + remainingShots * 150);
       setIsShooting(false);
       return;
     }
@@ -928,6 +1166,7 @@ function BubbleShooterApp() {
                 style={styles.iconButton}
                 onPress={() => setCurrentScreen('settings')}
                 activeOpacity={0.7}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               >
                 <Text style={styles.iconButtonText}>⚙️</Text>
               </TouchableOpacity>
@@ -1333,6 +1572,7 @@ function BubbleShooterApp() {
                 style={styles.iconButton}
                 onPress={() => setActiveModal('pause')}
                 activeOpacity={0.7}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               >
                 <Text style={styles.iconButtonText}>⏸️</Text>
               </TouchableOpacity>
@@ -1381,6 +1621,7 @@ function BubbleShooterApp() {
                   setCurrentScreen(gameMode === 'challenge' ? 'challenges' : 'home');
                 }}
                 activeOpacity={0.7}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               >
                 <Text style={styles.iconButtonText}>🏠</Text>
               </TouchableOpacity>
@@ -1398,67 +1639,22 @@ function BubbleShooterApp() {
             }}
             {...panResponder.panHandlers}
           >
-            {/* Fixed Bubbles on Board */}
-            {board.map((row, rIdx) =>
-              row.map((color, cIdx) => {
-                if (!color) return null;
-                const pt = cellCenter({ row: rIdx, column: cIdx }, arenaWidth, diameter);
-                return (
-                  <View
-                    key={`${rIdx}-${cIdx}`}
-                    style={[
-                      styles.bubblePosition,
-                      {
-                        left: pt.x - diameter / 2,
-                        top: pt.y - diameter / 2,
-                        width: diameter,
-                        height: diameter,
-                      },
-                    ]}
-                  >
-                    <GlossyBubble color={color} diameter={diameter} />
-                  </View>
-                );
-              })
-            )}
+            {/* Fixed Bubbles on Board (memoized: aiming doesn't re-render it) */}
+            <BubbleBoardView board={board} arenaWidth={arenaWidth} diameter={diameter} />
 
             {/* Laser Aiming Trajectory Guide */}
             {isAiming && currentTrace && currentTrace.points.length > 1 && (
-              <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
-                {currentTrace.points.map((pt, idx) => {
-                  if (idx === 0) return null;
-                  const prev = currentTrace.points[idx - 1];
-                  return (
-                    <Line
-                      key={idx}
-                      x1={prev.x}
-                      y1={prev.y}
-                      x2={pt.x}
-                      y2={pt.y}
-                      stroke={activeBooster ? '#FFD700' : currentBubble}
-                      strokeWidth="3.5"
-                      strokeDasharray="9, 7"
-                      strokeLinecap="round"
-                      opacity={0.85}
-                    />
-                  );
-                })}
-
-                {currentTrace.landingCell && (
-                  <Circle
-                    cx={cellCenter(currentTrace.landingCell, arenaWidth, diameter).x}
-                    cy={cellCenter(currentTrace.landingCell, arenaWidth, diameter).y}
-                    r={diameter * 0.46}
-                    stroke="#FFFFFF"
-                    strokeWidth="2.5"
-                    fill={activeBooster ? 'rgba(255,215,0,0.25)' : `${currentBubble}40`}
-                    strokeDasharray="5, 5"
-                  />
-                )}
-              </Svg>
+              <AimGuide
+                points={currentTrace.points}
+                landingCell={currentTrace.landingCell}
+                arenaWidth={arenaWidth}
+                diameter={diameter}
+                color={activeBooster ? '#FFD700' : currentBubble}
+                boosterActive={!!activeBooster}
+              />
             )}
 
-            {/* Flying Shot Bubble */}
+            {/* Flying Shot Bubble (native-driver transform: no JS layout per frame) */}
             {flyingPos && animatedFlyingBubble && (
               <Animated.View
                 style={[
@@ -1466,8 +1662,9 @@ function BubbleShooterApp() {
                   {
                     width: diameter,
                     height: diameter,
-                    left: flyingPos.x,
-                    top: flyingPos.y,
+                    left: 0,
+                    top: 0,
+                    transform: [{ translateX: flyingPos.x }, { translateY: flyingPos.y }],
                   },
                 ]}
               >
@@ -1481,36 +1678,10 @@ function BubbleShooterApp() {
 
             {/* Popping Burst Effects */}
             {poppingEffects.map((pop) => (
-              <View
-                key={pop.id}
-                style={[
-                  styles.popBurst,
-                  { left: pop.x - diameter * 0.75, top: pop.y - diameter * 0.75 },
-                ]}
-                pointerEvents="none"
-              >
-                <Svg width={diameter * 1.5} height={diameter * 1.5}>
-                  <Circle
-                    cx={diameter * 0.75}
-                    cy={diameter * 0.75}
-                    r={diameter * 0.65}
-                    fill="none"
-                    stroke={pop.color}
-                    strokeWidth="4"
-                    opacity={0.9}
-                  />
-                  <Circle
-                    cx={diameter * 0.75}
-                    cy={diameter * 0.75}
-                    r={diameter * 0.28}
-                    fill="#FFF"
-                    opacity={0.8}
-                  />
-                </Svg>
-              </View>
+              <PopBurst key={pop.id} x={pop.x} y={pop.y} color={pop.color} diameter={diameter} />
             ))}
 
-            {/* Dropped Bubbles Falling into Buckets */}
+            {/* Dropped Bubbles Falling into Buckets (native-driver fall) */}
             {droppedBubblesEffect.map((db) => (
               <Animated.View
                 key={db.id}
@@ -1518,9 +1689,10 @@ function BubbleShooterApp() {
                   styles.fallingBubbleItem,
                   {
                     left: db.animX - diameter / 2,
-                    top: db.animY,
+                    top: 0,
                     width: diameter,
                     height: diameter,
+                    transform: [{ translateY: db.animY }],
                   },
                 ]}
                 pointerEvents="none"
@@ -1531,13 +1703,7 @@ function BubbleShooterApp() {
 
             {/* Floating Scores */}
             {floatingScores.map((fs) => (
-              <View
-                key={fs.id}
-                style={[styles.floatingScore, { left: fs.x - 45, top: fs.y - 25 }]}
-                pointerEvents="none"
-              >
-                <Text style={styles.floatingScoreText}>{fs.text}</Text>
-              </View>
+              <FloatingScore key={fs.id} x={fs.x} y={fs.y} text={fs.text} />
             ))}
 
             {/* Bottom Dropped Bubble Score Buckets */}
@@ -1657,7 +1823,7 @@ function BubbleShooterApp() {
       {/* ========================================================================= */}
 
       {/* 1. VICTORY MODAL */}
-      <Modal visible={activeModal === 'win'} transparent animationType="fade">
+      <Modal visible={activeModal === 'win'} transparent animationType="fade" statusBarTranslucent>
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#1F164D', '#110C2E']} style={styles.modalCard}>
             <Text style={styles.modalTitle}>
@@ -1743,7 +1909,7 @@ function BubbleShooterApp() {
       </Modal>
 
       {/* 2. GAME OVER MODAL */}
-      <Modal visible={activeModal === 'gameover'} transparent animationType="fade">
+      <Modal visible={activeModal === 'gameover'} transparent animationType="fade" statusBarTranslucent>
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#3D0B1E', '#1F0510']} style={styles.modalCard}>
             <Text style={styles.modalTitleGameOver}>GAME OVER 💥</Text>
@@ -1788,7 +1954,7 @@ function BubbleShooterApp() {
       </Modal>
 
       {/* 3. PAUSE MODAL */}
-      <Modal visible={activeModal === 'pause'} transparent animationType="fade">
+      <Modal visible={activeModal === 'pause'} transparent animationType="fade" statusBarTranslucent>
         <View style={styles.modalBackdrop}>
           <LinearGradient colors={['#1E1742', '#0F0B24']} style={styles.modalCard}>
             <Text style={styles.modalTitle}>PAUSED ⏸️</Text>
@@ -2094,11 +2260,13 @@ const styles = StyleSheet.create({
   },
   dockTab: {
     alignItems: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
   dockTabActive: {
     alignItems: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
   dockTabIcon: {
     fontSize: 18,
@@ -2128,8 +2296,8 @@ const styles = StyleSheet.create({
   },
   backButton: {
     backgroundColor: 'rgba(255,255,255,0.1)',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderRadius: 14,
   },
   backButtonText: {
@@ -2177,6 +2345,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   challengeTitle: {
     color: '#FFF',
@@ -2204,6 +2373,8 @@ const styles = StyleSheet.create({
   challengeMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
     backgroundColor: 'rgba(0,0,0,0.3)',
     borderRadius: 12,
     paddingHorizontal: 12,
@@ -2225,7 +2396,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   challengePlayGradient: {
-    paddingVertical: 12,
+    paddingVertical: 14,
     alignItems: 'center',
   },
   challengePlayText: {
@@ -2325,6 +2496,7 @@ const styles = StyleSheet.create({
   },
   headerCenter: {
     alignItems: 'center',
+    minWidth: 96,
   },
   headerRight: {
     flexDirection: 'row',
@@ -2353,8 +2525,9 @@ const styles = StyleSheet.create({
   },
   scoreValue: {
     color: '#FFF',
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   feverContainer: {
     width: 90,
@@ -2403,9 +2576,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -2513,9 +2686,9 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   boosterButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     backgroundColor: '#1C153D',
     borderWidth: 1.5,
     borderColor: '#4D3A9C',
@@ -2528,7 +2701,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#35226E',
   },
   boosterIcon: {
-    fontSize: 20,
+    fontSize: 22,
   },
   boosterCountBadge: {
     position: 'absolute',
@@ -2556,8 +2729,8 @@ const styles = StyleSheet.create({
   swapBubbleButton: {
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.08)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.12)',
@@ -2723,7 +2896,7 @@ const styles = StyleSheet.create({
   modalPrimaryButton: {
     flex: 1,
     backgroundColor: '#6200EA',
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderRadius: 14,
     alignItems: 'center',
   },
@@ -2735,7 +2908,7 @@ const styles = StyleSheet.create({
   modalSecondaryButton: {
     flex: 1,
     backgroundColor: 'rgba(255,255,255,0.1)',
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderRadius: 14,
     alignItems: 'center',
   },
@@ -2752,7 +2925,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255,255,255,0.08)',
   },
@@ -2784,7 +2957,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   levelCellStars: {
-    fontSize: 8,
+    fontSize: 9,
     marginTop: 2,
   },
   rewardShopItem: {

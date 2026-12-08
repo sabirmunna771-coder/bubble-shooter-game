@@ -548,12 +548,16 @@ export function traceShot(
       };
     }
 
-    // Check collision with all bubbles on board
+    // Check collision with all bubbles on board. Rows whose centre is more
+    // than one bubble diameter away vertically cannot collide this step
+    // (a hit needs distance < 0.88 * diameter), so skip them outright.
     let hitBubble: GridCell | null = null;
     let minDistance = Number.POSITIVE_INFINITY;
     const hitBubbles: GridCell[] = [];
 
     for (let row = 0; row < MAX_ROW_COUNT; row += 1) {
+      const rowY = diameter * 0.58 + row * spacing * 0.866;
+      if (Math.abs(rowY - y) > diameter) continue;
       for (let column = 0; column < COLUMN_COUNT; column += 1) {
         if (!board[row][column]) continue;
         const center = cellCenter({ row, column }, width, diameter);
